@@ -128,14 +128,14 @@ normally mean a rebuild and a Rhino restart. To avoid that, set an environment
 variable pointing at the file on disk and the server will serve it live:
 
 ```bash
-setx CARBONTOOLS_VIEWER "E:\Carbon\sitewise\src\Sitewise\WebAssets\viewer.html"
+setx CARBONTOOLS_VIEWER "E:\Carbon\carbon-tools\src\Sitewise\WebAssets\viewer.html"
 ```
 
 `CARBONTOOLS_DATA` does the same for the dataset — point it at the repository's
 `data/` folder to edit carbon factors and see the result on a refresh:
 
 ```bash
-setx CARBONTOOLS_DATA "E:\Carbon\sitewise\data"
+setx CARBONTOOLS_DATA "E:\Carbon\carbon-tools\data"
 ```
 
 Restart Rhino once after setting either, since a process reads its environment at
