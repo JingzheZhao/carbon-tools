@@ -31,30 +31,74 @@ def load(name):
         return json.load(fh)
 
 
+# A catalogue entry may carry one number, a construction thickness. Anything
+# else numeric is a carbon figure that would be shipped to the client.
+PUBLIC_NUMERIC = {"mm"}
+
+
+def leaks(node, path=""):
+    """Every numeric leaf in the catalogue that is not a thickness, and every
+    field that quotes the workbook's prose (which has factors written into
+    it)."""
+    out = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "cite":
+                out.append("%s.cite (prose citations quote the factors)" % path)
+                continue
+            if isinstance(v, (int, float)) and not isinstance(v, bool) \
+                    and k not in PUBLIC_NUMERIC:
+                out.append("%s.%s = %s" % (path, k, v))
+            else:
+                out += leaks(v, "%s.%s" % (path, k))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            out += leaks(v, "%s[%d]" % (path, i))
+    return out
+
+
 def main():
     path = (sys.argv[1] if len(sys.argv) > 1
             else os.environ.get("CARBONTOOLS_V3"))
     if not path or not os.path.exists(path):
         sys.exit("usage: check_v3.py <Carbon Data Set Landscape ... .xlsx>")
 
-    surf = load("surfaces.json")
-    tables = {"solids": load("solids.json")["items"],
-              "items": load("items.json")["items"],
-              "linear": load("linear.json")["items"],
-              "layers": surf["layers"],
-              "planting": surf["planting"]}
-    by_src = {}
-    for tbl in tables.values():
-        for key, rec in tbl.items():
+    cat, fac = load("catalogue.json"), load("factors.json")
+    assert cat["_meta"]["version"] == fac["_meta"]["version"], \
+        "catalogue and factors come from different workbooks"
+
+    # the checks below need a whole record, so the two halves are rejoined
+    tables, by_src = {}, {}
+    for name, c, f in (("solids", cat["solids"], fac["solids"]),
+                       ("items", cat["items"], fac["items"]),
+                       ("linear", cat["linear"], fac["linear"]),
+                       ("layers", cat["surfaces"]["layers"],
+                        fac["surfaces"]["layers"]),
+                       ("planting", cat["surfaces"]["planting"],
+                        fac["surfaces"]["planting"])):
+        tables[name] = dict((k, dict(v, **f.get(k, {}))) for k, v in c.items())
+        for key, rec in tables[name].items():
             by_src.setdefault(rec["src"], []).append((key, rec))
 
+    fails = []
     wb = openpyxl.load_workbook(path, data_only=True)
     w1 = wb["Table 1 Materials Carbon Data"]
     w2 = wb["Table 2 Site Elements Data"]
-    fails = []
+
+    # ---- 0. does the catalogue hold anything it should not? -------------
+    print("0. WHAT THE CLIENT WOULD RECEIVE")
+    found = leaks(cat, "catalogue")
+    print("   catalogue %6.1f KB | factors %6.1f KB | leaks %d"
+          % (os.path.getsize(os.path.join(OUT, "catalogue.json")) / 1024.0,
+             os.path.getsize(os.path.join(OUT, "factors.json")) / 1024.0,
+             len(found)))
+    for f in found[:10]:
+        print("        LEAK", f)
+    if found:
+        fails.append("catalogue carries %d carbon figures" % len(found))
 
     # ---- 1. is every source row accounted for? --------------------------
-    print("1. ROW ACCOUNTING")
+    print("\n1. ROW ACCOUNTING")
 
     rows2 = [(r, str(w2.cell(r, 2).value)) for r in range(3, w2.max_row + 1)
              if w2.cell(r, 2).value]

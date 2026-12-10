@@ -21,8 +21,14 @@ desktop.ini
 _research/
 *.pdf
 
-# Carbon Conscience v3 is covered by a signed data agreement that forbids
-# further distribution without written authorisation from Sasaki. The
-# extractor (tools/extract_v3.py) is tracked; its output is not. Remove this
-# line only once that authorisation exists in writing.
+# Carbon Conscience v3, under a signed agreement with Sasaki. The extractor
+# and its checks are tracked; what they produce is not.
+#
+#   factors.json    every carbon figure. Server-side only, never shipped to a
+#                   client and never published. This one stays ignored.
+#   catalogue.json  names, categories, construction layers and the
+#                   bibliography - no figures, verified by tools/check_v3.py.
+#                   It has to travel inside the tool, but publishing it here
+#                   as a standalone file is a separate decision and has not
+#                   been taken.
 data/v3/
