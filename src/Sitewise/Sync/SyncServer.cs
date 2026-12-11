@@ -12,7 +12,7 @@ namespace Sitewise.Sync
     /// Minimal local HTTP server embedded in the CC Sync component
     /// (docs/decision-record.md section 16: a local server inside the component,
 /// rather than Speckle).
-    /// Serves the current sync JSON at /data.json, the carbon dataset under /data/,
+    /// Serves the current sync JSON at /data.json, the catalogue under /data/,
     /// and the viewer at /.
     /// The transport can later be swapped for WebSocket without touching the protocol.
     /// </summary>
@@ -24,8 +24,7 @@ namespace Sitewise.Sync
         private volatile string _statusLine = "0 objects";
 
         private static readonly string _viewerHtml = LoadResource("WebAssets.viewer.html");
-        private static readonly string _ccDataset  = LoadResource("Data.cc_dataset.json");
-        private static readonly string _materials  = LoadResource("Data.materials.json");
+        private static readonly string _catalogue  = LoadResource("Data.catalogue.json");
 
         /// <summary>
         /// Preferred port. Browser local storage is scoped to origin, which includes
@@ -120,22 +119,21 @@ namespace Sitewise.Sync
                 // the live sync payload from Rhino, not the carbon dataset
                 WriteResponse(context, "application/json", _json);
             }
-            else if (path == "/data/cc.js")
+            else if (path == "/data/catalogue.js")
             {
-                // a plain script tag keeps the viewer's start-up order synchronous
-                WriteResponse(context, "application/javascript", "const CC=" + Dataset() + ";");
+                // Names, categories and construction layers. No carbon figure
+                // is in here and none is served from this process: those are
+                // covered by the agreement with Sasaki and stay on the
+                // calculation service, which this also tells the viewer where
+                // to find. A plain script tag keeps the viewer's start-up order
+                // synchronous, so the picker is filled before it first draws.
+                WriteResponse(context, "application/javascript",
+                    "const CAT=" + Catalogue() + ";\n" +
+                    "window.SITEWISE_CALC=" + JsonString(CalcService()) + ";");
             }
-            else if (path == "/data/materials.js")
+            else if (path == "/data/catalogue.json")
             {
-                WriteResponse(context, "application/javascript", "const MAT=" + Materials() + ";");
-            }
-            else if (path == "/data/cc_dataset.json")
-            {
-                WriteResponse(context, "application/json", Dataset());
-            }
-            else if (path == "/data/materials.json")
-            {
-                WriteResponse(context, "application/json", Materials());
+                WriteResponse(context, "application/json", Catalogue());
             }
             else
             {
@@ -221,20 +219,43 @@ namespace Sitewise.Sync
             return DevFile(Environment.GetEnvironmentVariable("CARBONTOOLS_VIEWER"));
         }
 
-        private static string Dataset()
+        private static string Catalogue()
         {
-            return DevData("cc_dataset.json") ?? _ccDataset;
-        }
-
-        private static string Materials()
-        {
-            return DevData("materials.json") ?? _materials;
+            return DevData("catalogue.json") ?? _catalogue;
         }
 
         /// <summary>
-        /// Development override for the dataset, mirroring CARBONTOOLS_VIEWER.
-        /// Point CARBONTOOLS_DATA at the repository's data folder to edit carbon
-        /// factors and see them on a browser refresh.
+        /// Where the viewer sends its quantities. SITEWISE_CALC points it at a
+        /// service being worked on locally; otherwise it is the hosted one.
+        /// </summary>
+        private static string CalcService()
+        {
+            var url = Environment.GetEnvironmentVariable("SITEWISE_CALC");
+            return string.IsNullOrWhiteSpace(url) ? DefaultCalcService : url.Trim();
+        }
+
+        private const string DefaultCalcService = "http://localhost:8787";
+
+        /// <summary>
+        /// A JSON string literal, so a URL carrying a quote cannot end the
+        /// statement it is being written into.
+        /// </summary>
+        private static string JsonString(string value)
+        {
+            var sb = new System.Text.StringBuilder("\"");
+            foreach (var c in value ?? string.Empty)
+            {
+                if (c == '"' || c == '\\') sb.Append('\\').Append(c);
+                else if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
+                else sb.Append(c);
+            }
+            return sb.Append('"').ToString();
+        }
+
+        /// <summary>
+        /// Development override for the catalogue, mirroring CARBONTOOLS_VIEWER.
+        /// Point CARBONTOOLS_DATA at the folder holding catalogue.json to edit
+        /// it and see the result on a browser refresh.
         /// </summary>
         private static string DevData(string fileName)
         {

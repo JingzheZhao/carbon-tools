@@ -13,10 +13,13 @@
 
   <ItemGroup>
     <EmbeddedResource Include="WebAssets\viewer.html" />
-    <!-- The dataset is versioned once, at the repository root, and embedded from
-         there so the .gha and the repository can never disagree about it. -->
-    <EmbeddedResource Include="..\..\data\cc_dataset.json" LogicalName="Sitewise.Data.cc_dataset.json" />
-    <EmbeddedResource Include="..\..\data\materials.json" LogicalName="Sitewise.Data.materials.json" />
+    <!-- The catalogue travels with the plugin: names, categories and
+         construction layers, so picking and searching work offline. The carbon
+         figures do not. They are covered by the agreement with Sasaki and are
+         held by the calculation service, because anything embedded here can be
+         read back out of the .gha in five lines. tools/extract_v3.py writes
+         both files and tools/check_v3.py fails on any figure reaching this one. -->
+    <EmbeddedResource Include="..\..\data\v3\catalogue.json" LogicalName="Sitewise.Data.catalogue.json" />
   </ItemGroup>
 
   <ItemGroup>
