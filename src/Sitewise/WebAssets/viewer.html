@@ -597,8 +597,7 @@ button,input,select{font-family:inherit;color:inherit}
 
 <!-- Dataset and material table are served by the plugin from data/*.json,
      so the repository versions them once instead of twice. -->
-<script src="/data/cc.js"></script>
-<script src="/data/materials.js"></script>
+<script src="/data/catalogue.js"></script>
 <script>
 /* ═══════════════════════════════════════════════════════════════
    PART 1 — three.js viewer.  Kept as-is from the original viewer.html:
@@ -816,89 +815,129 @@ function drawWelcome(){
    across 100/150/200 mm, and its "1M retaining wall + 1M footer" is exactly
    1116.8 × 2.0 m³ — so volume maps onto them directly.
    ═══════════════════════════════════════════════════════════════ */
-var WALL_M3_PER_UNIT = 2.0;    // 033001.04 = 1 m³ wall + 1 m³ spread footing
 
 /* ═══════════════════════════════════════════════════════════════
-   PART 3 — resolver.  Same rules as the prototype, against the full
-   Carbon Conscience V2 set (192 assemblies / 214 elements).
+   PART 3 — what a group is measured by, and where its figures come from.
+
+   The carbon factors are not in this file and never reach it. They are
+   covered by the agreement with Sasaki, so they sit on the calculation
+   service; what travels out is the quantities the model reported, and what
+   comes back is a figure for this model alone.
+
+   What is here is the catalogue: names, categories and the layers a
+   construction is made of. That is enough to search and pick instantly
+   offline, so only the sum crosses the network.
+
+   Cost is the exception. A rate is the user's own and the quantity is their
+   own, so no Sasaki figure is involved: it is worked out here, stays here,
+   and does not wait for a round trip.
    ═══════════════════════════════════════════════════════════════ */
-var WALL_1M='033001.04', WALL_1M_RB='033001.22', WALL_2M='033001.05', WALL_2M_RB='033001.23';
-var TREEPLANT={'329300.07':1,'329300.08':1};
-var CANOPY={'329300.28':144,'329300.29':36,'329300.30':16};
-var TREE_CURVE=[[144,-383.2],[36,-202.8],[16,-136.2]];
-function perTree(m2){
-  var P=TREE_CURVE;
-  if(m2>=P[0][0]) return {v:P[0][1],clamp:true};
-  if(m2<=P[2][0]) return {v:P[2][1],clamp:true};
-  for(var i=0;i<P.length-1;i++){
-    var x1=P[i][0],y1=P[i][1],x2=P[i+1][0],y2=P[i+1][1];
-    if(m2<=x1&&m2>=x2) return {v:y1+(m2-x1)/(x2-x1)*(y2-y1),clamp:false};
-  }
-  return {v:P[2][1],clamp:true};
-}
 
-function resolve(cg){
+/* The four ways a drawn thing can be measured, and the quantity each reads
+   off the model. A fifth, planting, shares the surface's area. */
+var BASES={
+  solid:   {q:function(x){return x.volume;},   field:'volume', u:'V', n:'By volume'},
+  surface: {q:function(x){return x.surfArea;}, field:'area',   u:'A', n:'Surfaces'},
+  planting:{q:function(x){return x.surfArea;}, field:'area',   u:'A', n:'Planting'},
+  item:    {q:function(x){return x.count;},    field:'count',  u:'N', n:'Trees & items'},
+  linear:  {q:function(x){return x.length;},   field:'length', u:'L', n:'Linear'}
+};
+var BASIS_ORDER=['solid','surface','planting','item','linear'];
+
+/* The geometry only suggests. A tree is modelled as a closed solid and a
+   bench as a block, so what a group IS cannot be read off what it is made of
+   - the moment the user picks something, their choice decides. */
+function suggestBasis(cg){
+  var k=groupKind(cg);
+  if(k==='solid') return cg.qty.count>1 ? 'item' : 'solid';
+  return 'surface';
+}
+function basisOf(cg){
   var ref=priced(cg);
-  if(!ref) return {ref:null,items:[],notes:[]};
-
-  if(ref.indexOf('mat:')===0){                 // solid priced by its own volume
-    var key=ref.slice(4), m=MAT[key];
-    if(!m) return {ref:null,items:[],notes:[]};
-    var V0=cg.qty.volume;
-    /* A material carries its own stored and sequestered figures. These were
-       hard-coded to zero, which silently discarded the biogenic carbon in
-       timber: Carbon Conscience counts half the dry biomass of sustainably
-       sourced wood as stored carbon, so a timber deck modelled as a solid was
-       being shown as pure emission. A material with nothing to store simply
-       has no figure, which is the honest answer for steel or concrete. */
-    return {ref:ref, lu:null, material:key, items:[{
-      id:'mat:'+key, e:{d:key, csi:'by volume',
-      lo:m.lo, me:m.me, hi:m.hi, sq:m.sq||0, st:m.st||0}, pct:1, qty:V0, prov:'m', u:'V'}],
-      treeSeq:0, treeInfo:null,
-      notes:[]};
-  }
-
-  var lu=CC.landuses[ref];
-  if(!lu) return {ref:null,items:[],notes:[]};
-
-  var A=cg.qty.surfArea;                  // ground area only — never a solid's skin
-  var V=cg.qty.volume;                     // solids: real modelled volume
-  var wallUnits=V>0?V/WALL_M3_PER_UNIT:0;  // 033001.04 == 2.0 m3
-  var items=[], notes=[];
-
-  lu.sub.forEach(function(p){
-    var pct=p[0], id=p[1], e=CC.elements[id];
-    if(!e) return;
-    var qty, prov;
-    if(id===WALL_1M||id===WALL_1M_RB){ qty=wallUnits; prov=V>0?'m':'a'; }
-    else if(TREEPLANT[id]&&cg.qty.count>0){ qty=cg.qty.count*10; prov='m'; }
-    else if(CANOPY[id]&&cg.qty.count>0){ qty=0; prov='m'; }
-    else { qty=A*pct; prov='a'; }   // area x published percentage
-    items.push({id:id,e:e,pct:pct,qty:qty,prov:prov});
-  });
-
-
-
-  var treeSeq=0, treeInfo=null;
-  if(cg.qty.count>0 && lu.sub.some(function(p){return CANOPY[p[1]];})){
-    var m2=A/cg.qty.count, pt=perTree(m2);
-    treeSeq=pt.v*cg.qty.count;
-    treeInfo={m2:m2,spacing:Math.sqrt(m2),per:pt.v,n:cg.qty.count,clamp:pt.clamp};
-
-  }
-  return {ref:ref,lu:lu,items:items,treeSeq:treeSeq,treeInfo:treeInfo,notes:notes};
+  return ref ? ref.split(':')[0] : suggestBasis(cg);
 }
-function carbon(r){
-  var o={lo:0,me:0,hi:0,sq:0,st:0};
-  r.items.forEach(function(it){
-    var L=it.e.lo,M=it.e.me,H=it.e.hi;
-    if(it.mix){var t=it.mix.t,m=it.mix.el; L+=(m.lo-L)*t; M+=(m.me-M)*t; H+=(m.hi-H)*t;}
-    o.lo+=L*it.qty; o.me+=M*it.qty; o.hi+=H*it.qty;
-    o.sq+=it.e.sq*it.qty; o.st+=it.e.st*it.qty;
-  });
-  o.sq+=r.treeSeq||0;
-  return o;
+function quantityOf(cg){
+  var b=BASES[basisOf(cg)];
+  return b ? (b.q(cg.qty)||0) : 0;
 }
+
+/* The catalogue table a basis picks from. */
+function tableFor(basis){
+  return basis==='solid'    ? CAT.solids
+       : basis==='surface'  ? CAT.surfaces.buildups
+       : basis==='planting' ? CAT.surfaces.planting
+       : basis==='item'     ? CAT.items
+       : basis==='linear'   ? CAT.linear : null;
+}
+function entryFor(ref){
+  if(!ref) return null;
+  var i=ref.indexOf(':');
+  if(i<0) return null;
+  var t=tableFor(ref.slice(0,i));
+  return t ? (t[ref.slice(i+1)]||null) : null;
+}
+
+/* ── the figures ─────────────────────────────────────────────────
+   They arrive over the network while paint() draws from whatever is on hand,
+   so they are cached by colour and a group with nothing yet shows a
+   placeholder rather than a zero - a zero would read as an answer. One
+   request covers the whole model; changing a material does not fire five. */
+var CALC_URL=(window.SITEWISE_CALC||'http://localhost:8787')+'/v1/calculate';
+var RESULT={}, CALC={state:'idle', error:null, key:null}, calcTimer=null;
+
+function calcKey(){
+  return MODEL.groups.map(function(cg){
+    return cg.color+'='+(priced(cg)||'-')+'@'+quantityOf(cg).toFixed(4);
+  }).join('|');
+}
+function scheduleCalc(){
+  clearTimeout(calcTimer);
+  calcTimer=setTimeout(runCalc, 120);
+}
+function runCalc(){
+  var key=calcKey();
+  if(key===CALC.key && CALC.state==='ok') return;   // nothing moved
+  var groups=[];
+  MODEL.groups.forEach(function(cg){
+    var ref=priced(cg);
+    if(!ref) return;
+    var basis=basisOf(cg), spec=BASES[basis];
+    if(!spec) return;
+    var g={id:cg.color, assign:ref};
+    g[spec.field]=quantityOf(cg);
+    groups.push(g);
+  });
+  if(!groups.length){
+    RESULT={}; CALC={state:'idle', error:null, key:key}; paint(true);
+    return;
+  }
+  CALC.state='working';
+  fetch(CALC_URL,{method:'POST', headers:{'content-type':'application/json'},
+                  body:JSON.stringify({catalogue:CAT._meta.version, groups:groups})})
+    .then(function(r){
+      return r.json().then(function(j){
+        if(!r.ok) throw new Error(j.error||('service returned '+r.status));
+        return j;
+      });
+    })
+    .then(function(j){
+      RESULT={};
+      j.groups.forEach(function(g){ RESULT[g.id]=g; });
+      CALC={state:'ok', error:null, key:key};
+      paint(true);
+    })
+    .catch(function(e){
+      // the key is left unset so the next paint tries again
+      CALC={state:'error', error:String(e&&e.message||e), key:null};
+      paint(true);
+    });
+}
+
+var NOFIG={lo:0,me:0,hi:0,sq:0,st:0};
+/* The figures for one group, or null while they are in flight. */
+function carbonOf(cg){ return RESULT[cg.color]||null; }
+function carbonOr0(cg){ return RESULT[cg.color]||NOFIG; }
+
 function curve(total,maturity){
   var r=8/maturity,t0=maturity/2,f=function(t){return 1/(1+Math.exp(-r*(t-t0)));};
   var f0=f(0),f60=f(60),out=[];
@@ -939,9 +978,29 @@ function groupKind(cg){
   if(cg.qty.surfaces>0 && cg.qty.solids===0) return 'surface';
   return cg.qty.solids>0?'mixed':'surface';
 }
-var MATLIST=Object.keys(MAT).sort(function(a,b){return MAT[a].me-MAT[b].me;}).map(function(k){
-  return {v:'mat:'+k, label:k, meta:Math.round(MAT[k].me)+' kg/m³', group:'By volume'};
-});
+/* Every basis is offered, with the one the geometry suggests first. A tree is
+   a closed solid and a bench is a block, so restricting the list to what the
+   geometry looks like would put trees out of reach of the groups that hold
+   them. Only concept-stage entries appear: nobody draws an irrigation valve. */
+function pickerOptions(cg){
+  var first=suggestBasis(cg), out=[];
+  BASIS_ORDER.slice().sort(function(a,b){
+    return (a===first?0:1)-(b===first?0:1);
+  }).forEach(function(basis){
+    var table=tableFor(basis)||{}, rows=[];
+    Object.keys(table).forEach(function(key){
+      var e=table[key];
+      if((e.stage||'concept')!=='concept') return;
+      rows.push({v:basis+':'+key, label:e.n||key, group:BASES[basis].n,
+                 meta:e.cat||''});
+    });
+    rows.sort(function(a,b){
+      return a.meta===b.meta ? (a.label<b.label?-1:1) : (a.meta<b.meta?-1:1);
+    });
+    out=out.concat(rows);
+  });
+  return out;
+}
 
 /* RATE[] is always stored as $ per m2 so the maths never depends on what the
    user is looking at. The input box shows and accepts $ per display unit. */
@@ -956,6 +1015,16 @@ function perLabel(kgPerM2){
 }
 
 function U(){ return UNITS[DISP]||UNITS.m; }
+/* A rate is per whatever the thing is measured by: a volume, an area, a
+   metre, or one tree. */
+function unitLabel(b){
+  return b.u==='V'?U().V : b.u==='A'?U().A : b.u==='L'?U().L : 'ea';
+}
+function quantityLabel(cg,b){
+  var q=cg.qty;
+  return b.u==='V'?fmtV(q.volume) : b.u==='A'?fmtA(q.surfArea)
+       : b.u==='L'?fmtL(q.length) : num(q.count,0)+(q.count===1?' object':' objects');
+}
 function num(v,dp){ return v.toLocaleString('en-US',{minimumFractionDigits:dp,maximumFractionDigits:dp}); }
 function fmtA(m2){ var u=U(); return num(m2*u.area,u.dp[0])+' '+u.A; }        // area
 function fmtV(m3){ var u=U(); return num(m3*u.vol ,u.dp[1])+' '+u.V; }        // volume
@@ -998,60 +1067,47 @@ var ECOSYSTEMS=['Tropical Rainforest','Tropical Moist Deciduous','Tropical Dry D
    changing the zone does not silently rewrite a choice the user already made,
    so the mismatch has to be surfaced instead */
 
-var FAMLIST=(function(){
-  var tiers={}, out=[];
-  Object.keys(CC.landuses).forEach(function(ref){
-    var t=CC.landuses[ref].t[0];
-    (tiers[t]=tiers[t]||[]).push(ref);
-  });
-  ['Hardscape','Softscape','Existing to Remain','Demolition and Preparation']
-    .filter(function(t){return tiers[t];})
-    .forEach(function(t){
-      tiers[t].forEach(function(ref){
-        var nm=CC.landuses[ref].n;
-        out.push({v:ref, label:nm, meta:'', group:t});
-      });
-    });
-  return out;
-})();
 
 function siteTotals(){
-  var o={lo:0,me:0,hi:0,sq:0,st:0,area:0,cost:0,anyCost:false};
+  var o={lo:0,me:0,hi:0,sq:0,st:0,area:0,cost:0,anyCost:false,waiting:0};
   MODEL.groups.forEach(function(cg){
-    var c=carbon(resolve(cg));
-    o.lo+=c.lo;o.me+=c.me;o.hi+=c.hi;o.sq+=c.sq;o.st+=c.st;
+    var c=carbonOf(cg);
+    if(c){ o.lo+=c.lo;o.me+=c.me;o.hi+=c.hi;o.sq+=c.sq;o.st+=c.st; }
+    else if(priced(cg)) o.waiting++;
     o.area+=cg.qty.surfArea;      // ground area only; a solid's skin is not a plot
     var r=RATE[cg.color];
     if(r!=null&&r!==''){
-      o.cost+=Number(r)*(groupKind(cg)==='solid'?cg.qty.volume:cg.qty.surfArea);
+      o.cost+=Number(r)*costBasis(cg);
       o.anyCost=true;
     }
   });
   return o;
 }
+/* The quantity a rate is charged against: the same one the carbon is
+   measured by, so a per-tree rate meets a count and a paving rate an area. */
+function costBasis(cg){ return quantityOf(cg); }
 
 
 /* Material picker. A native <select> truncates long names and cannot be
    searched, and 192 assemblies is far too many to scroll. This renders the
    list inline and filters it in place — filtering never calls paint(), so
    the open list and the caret survive the background sync. */
-function pickerLabel(kind, ref){
-  if(!ref) return null;
-  if(ref.indexOf('mat:')===0){
-    var k=ref.slice(4);
-    return MAT[k] ? k+'  ('+Math.round(MAT[k].me)+' kg/m\u00b3)' : k;
-  }
-  return (CC.landuses[ref]||{}).n || ref;
+/* The name only. The rate used to sit beside it - "Compost (39 kg/m3)" - but
+   that figure is the dataset, one row at a time, and it does not belong on
+   this side of the network. */
+function pickerLabel(ref){
+  var e=entryFor(ref);
+  return e ? e.n : (ref||null);
 }
 function picker(cg, kind, ref){
   var open=(UI.picker===cg.color);
-  var label=pickerLabel(kind, ref);
+  var label=pickerLabel(ref);
   var h='<button class="pick'+(ref?'':' none')+'" data-pick="'+cg.color+'">'+
         '<span>'+(label?esc(label):'Select a material')+'</span>'+
         '<span class="chev">'+(open?'\u25b4':'\u25be')+'</span></button>';
   if(!open) return h;
 
-  var list=(kind==='solid')?MATLIST:FAMLIST;
+  var list=pickerOptions(cg);
   h+='<div class="pickbox">'+
      '<input class="picksearch" type="text" data-search="'+cg.color+'" placeholder="Search '+
      list.length+' options" autocomplete="off">'+
@@ -1115,49 +1171,45 @@ function matTab(){
     }
     h+=picker(cg, kind, ref);
     if(ref){
-      var r=resolve(cg), c=carbon(r);
-      var n=r.items.filter(function(i){return i.qty>0;}).length;
-      h+='<div class="cgres"><span class="cgval"'+(c.me<0?' style="color:var(--green)"':'')+'>'+t1(c.me)+' t</span>'+
-         '<button class="cgexp" data-exp="'+cg.color+'">'+(open?'hide':n+(n===1?' element':' elements'))+'</button></div>';
-      var rate=RATE[cg.color], solid=(kind==='solid');
-      var basis=solid?cg.qty.volume:A;
+      var c=carbonOf(cg), e=entryFor(ref), layers=(e&&e.layers)||[];
+      h+='<div class="cgres"><span class="cgval'+(c?'':' waiting')+'"'+
+         (c&&c.me<0?' style="color:var(--green)"':'')+'>'+
+         (c?t1(c.me)+' t':(CALC.state==='error'?'\u2014':'\u2026'))+'</span>'+
+         (layers.length?('<button class="cgexp" data-exp="'+cg.color+'">'+
+           (open?'hide':layers.length+(layers.length===1?' layer':' layers'))+
+           '</button>'):'')+'</div>';
+      var rate=RATE[cg.color], bspec=BASES[basisOf(cg)]||BASES.surface;
       h+='<div class="cgcost"><span class="cur">$</span>'+
-         '<input type="number" min="0" step="any" data-cost="'+cg.color+'" value="'+rateToDisplay(rate,solid)+'">'+
-         '<span class="per">/ '+(solid?U().V:U().A)+'</span>'+
-         '<span class="tot" id="ct-'+cg.color.slice(1)+'">'+costLabel(rate,basis)+'</span></div>';
-      if(open) h+=breakdown(cg,r);
+         '<input type="number" min="0" step="any" data-cost="'+cg.color+'" value="'+rateToDisplay(rate,bspec.u==='V')+'">'+
+         '<span class="per">/ '+unitLabel(bspec)+'</span>'+
+         '<span class="tot" id="ct-'+cg.color.slice(1)+'">'+costLabel(rate,costBasis(cg))+'</span></div>';
+      if(open) h+=breakdown(cg);
     }
     h+='</div>';
   });
   return h+'</div>';
 }
 
-function breakdown(cg,r){
-  var by={m:[],i:[],a:[]}, sums={m:0,i:0,a:0};
-  r.items.forEach(function(it){ if(it.qty>0){ by[it.prov].push(it); sums[it.prov]+=it.e.me*it.qty; } });
-  var h='<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:4px">';
-  ['m','i','a'].forEach(function(p){
-    if(!by[p].length) return;
-    var note={m:'model takeoff',a:'published assembly',o:'user value'}[p];
-    h+='<div class="grp"><div class="grphead"><div class="l"><span class="pv '+p+'">'+PVN[p]+'</span>'+
-       '<span class="n">'+note+'</span></div><span class="t">'+t1(sums[p])+' t</span></div>';
-    by[p].sort(function(a,b){return Math.abs(b.e.me*b.qty)-Math.abs(a.e.me*a.qty);}).forEach(function(it){
-      var v=it.e.me*it.qty, k=cg.color+'|'+it.id;
-      var unit=(it.u==='V')?U().V:U().A;
-      var q=(it.u==='V')?it.qty*U().vol:it.qty*U().area;      // display units
-      var f=(it.u==='V')?it.e.me/U().vol :it.e.me/U().area;   // kg per display unit
-      h+='<div class="item"><button class="itemrow" data-k="'+k+'" title="'+esc(it.e.d)+'">'+
-        '<span><span class="nm">'+esc(it.e.d)+'</span>'+
-        '<span class="q" style="display:block">'+num(q,2)+' '+unit+
-        ' × '+num(f,f<1?3:1)+' kg/'+unit+'</span></span>'+
-        '<span class="v"'+(v<0?' style="color:var(--green)"':'')+'>'+num(v/1000,2)+' t</span></button>'+
-        (UI.open[k]?('<div class="detail">'+ORIGIN[it.prov]+
-          (it.prov==='a'?'<div class="upg">Model this in Rhino and it becomes Measured — the assumption leaves your report.</div>':'')+'</div>'):'')+
-        '</div>';
-    });
-    h+='</div>';
+/* What this construction is made of. The per-layer figures used to sit here,
+   and they are exactly the dataset written out a row at a time, so what is
+   left is the thing a designer actually wants from this panel: which layers
+   am I specifying, and how deep. The quantity is Measured off the model, the
+   construction is a published Reference. */
+function breakdown(cg){
+  var e=entryFor(priced(cg));
+  if(!e||!e.layers||!e.layers.length) return '';
+  var h='<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:4px">'+
+        '<div class="grp"><div class="grphead"><div class="l">'+
+        '<span class="pv a">'+PVN.a+'</span><span class="n">published construction</span>'+
+        '</div><span class="t">'+(e.mm?num(e.mm,0)+' mm':'')+'</span></div>';
+  e.layers.forEach(function(id){
+    var L=CAT.surfaces.layers[id]||{};
+    h+='<div class="item"><div class="itemrow" style="cursor:default">'+
+       '<span><span class="nm">'+esc(L.n||id)+'</span>'+
+       (L.mat?('<span class="q" style="display:block">'+esc(L.mat)+'</span>'):'')+
+       '</span><span class="v">'+(L.mm?num(L.mm,0)+' mm':'')+'</span></div></div>';
   });
-  return h+'</div>';
+  return h+'</div></div>';
 }
 /* Rows for the diverging plot and the account charts: one entry per assigned
    colour group, carrying the group's own Rhino colour so a bar here is the same
@@ -1167,14 +1219,12 @@ function breakdown(cg,r){
    than on each bar, a row's position is how you know which group it is. */
 function resRows(){
   return MODEL.groups.filter(function(cg){ return priced(cg); }).map(function(cg){
-    var r=resolve(cg), c=carbon(r), ref=priced(cg);
-    var rate=RATE[cg.color];
-    var basis=(groupKind(cg)==='solid')?cg.qty.volume:cg.qty.surfArea;
+    var c=carbonOr0(cg), ref=priced(cg), rate=RATE[cg.color];
     return {
       color:cg.color,
-      name:r.material?r.material:((CC.landuses[ref]||{}).n||ref),
+      name:pickerLabel(ref),
       me:c.me, lo:c.lo, hi:c.hi, sq:c.sq, st:c.st,
-      cost:(rate==null||rate==='')?null:Number(rate)*basis
+      cost:(rate==null||rate==='')?null:Number(rate)*costBasis(cg)
     };
   }).sort(function(x,y){ return Math.abs(y.me)-Math.abs(x.me); });
 }
@@ -1366,35 +1416,6 @@ function curveCard(t){
   return h;
 }
 
-/* Every quantity the model did not supply, with what would replace it. */
-function assumptionList(){
-  var by={};
-  MODEL.groups.forEach(function(cg){
-    if(!priced(cg)) return;
-    resolve(cg).items.forEach(function(it){
-      if(it.prov!=='a' || it.qty<=0) return;
-      var k=it.e.d;
-      if(!by[k]) by[k]={d:it.e.d, csi:it.e.csi, qty:0, kg:0, u:it.u||'A'};
-      by[k].qty+=it.qty;
-      by[k].kg+=it.e.me*it.qty;
-    });
-  });
-  var list=Object.keys(by).map(function(k){ return by[k]; })
-    .sort(function(a,b){ return Math.abs(b.kg)-Math.abs(a.kg); });
-  if(!list.length) return '';
-  var h='<p class="rs-fix">Each of these quantities comes from the published assembly, '+
-        'scaled to your measured area — your model does not define them yet. Draw any of '+
-        'them in Rhino under its own colour and it becomes a measured quantity.</p>';
-  list.slice(0,12).forEach(function(a){
-    var uq=(a.u==='V')?fmtV(a.qty):(a.u==='C')?(num(a.qty,0)+' ea'):fmtA(a.qty);
-    var div=String(a.csi).split(' - ')[1]||String(a.csi);
-    h+='<div class="rs-asm"><div class="t">'+esc(String(a.d).slice(0,80))+'</div>'+
-       '<div class="q">'+esc(uq)+' \u00b7 '+t1(a.kg)+' t \u00b7 '+esc(div.slice(0,34))+'</div>'+
-       '</div>';
-  });
-  if(list.length>12) h+='<p class="rs-note">'+(list.length-12)+' further assumed elements not listed.</p>';
-  return h;
-}
 
 function resTab(){
   if(!MODEL.groups.length) return '<div class="empty">No model yet.</div>';
@@ -1434,14 +1455,17 @@ function repTab(){
   if(!assigned.length) return '<div class="empty">Nothing to report yet.<br>Assign a material in <b>Materials</b> first.</div>';
 
   var t=siteTotals(), net=t.me+t.sq+t.st;
+  /* Every quantity in this report was measured off the model; every
+     construction behind it is a published one. There is no third case until
+     a user can edit a layer, so the split is counted rather than estimated. */
   var prov={m:0,a:0,o:0}, provKg={m:0,a:0,o:0};
   MODEL.groups.forEach(function(cg){
-    resolve(cg).items.forEach(function(it){
-      if(it.qty<=0) return;
-      var k=(it.prov in prov)?it.prov:'a';
-      prov[k]+=1;
-      provKg[k]+=it.e.me*it.qty;
-    });
+    if(!priced(cg)) return;
+    var c=carbonOf(cg);
+    if(!c) return;
+    prov.m+=1; provKg.m+=c.me;
+    var e=entryFor(priced(cg));
+    if(e&&e.layers) prov.a+=e.layers.length;
   });
   var totKg=Math.abs(provKg.m)+Math.abs(provKg.a)+Math.abs(provKg.o)||1;
   // a real but tiny share must not read as a flat zero
@@ -1457,7 +1481,7 @@ function repTab(){
      new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})+'</div>';
   h+='<div class="h2">'+esc(PROJECT)+'</div>';
   h+='<p class="sub2">'+fmtA(t.area)+' of ground \u00b7 '+MODEL.groups.length+' colour groups \u00b7 '+
-     assigned.length+' assigned \u00b7 60-year horizon \u00b7 Carbon Conscience V2 (2023)</p>';
+     assigned.length+' assigned \u00b7 60-year horizon \u00b7 Carbon Conscience V3 (Sasaki, 2024)</p>';
 
   var y0=t.me+t.st, cv=curve(t.sq,80), ny=null;
   for(var y=0;y<=60;y++){ if(y0+cv[y]<=0){ ny=y; break; } }
@@ -1486,9 +1510,9 @@ function repTab(){
      '<span class="r">median \u00b7 t CO\u2082e</span></div>';
   MODEL.groups.forEach(function(cg){
     var ref=priced(cg); if(!ref) return;
-    var r=resolve(cg), c=carbon(r), kind=groupKind(cg);
-    var name=r.material?r.material:((CC.landuses[ref]||{}).n||ref);
-    var basis=kind==='solid'?fmtV(cg.qty.volume):fmtA(cg.qty.surfArea);
+    var c=carbonOr0(cg), bspec=BASES[basisOf(cg)]||BASES.surface;
+    var name=pickerLabel(ref);
+    var basis=quantityLabel(cg, bspec);
     h+='<div class="itemrow" style="cursor:default">'+
        '<span><span class="nm">'+esc(String(name).slice(0,42))+'</span>'+
        '<span class="q" style="display:block">'+cg.color+' \u00b7 '+basis+'</span></span>'+
@@ -1526,7 +1550,7 @@ function repTab(){
      '<p class="note">Maintenance and end-of-life are excluded because '+DATASET+
      ' carries no factors for either stage.</p></div>';
 
-  var asm=assumptionList();
+  var asm='';
   if(asm)
     h+='<div class="sec"><div class="sechead"><span class="l">Assumptions</span>'+
        '<span class="r">largest first</span></div>'+asm+'</div>';
@@ -1609,11 +1633,11 @@ function heatAt(t){
   return out;
 }
 function groupValue(cg, mode){
-  if(mode==='carbon') return Math.abs(carbon(resolve(cg)).me);
+  if(mode==='carbon') return Math.abs(carbonOr0(cg).me);
   if(mode==='cost'){
     var r=RATE[cg.color];
     if(r==null||r==='') return 0;
-    return Math.abs(Number(r)*(groupKind(cg)==='solid'?cg.qty.volume:cg.qty.surfArea));
+    return Math.abs(Number(r)*costBasis(cg));
   }
   return 0;
 }
@@ -2049,6 +2073,7 @@ function drawTabs(){
 }
 
 function paint(force){
+  scheduleCalc();
   // A background poll must never tear out an open dropdown or a half-typed rate.
   // A change the user just committed must redraw at once — hence force.
   if(!force && panelBusy()){ paintPending=true; return; }

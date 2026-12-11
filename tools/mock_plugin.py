@@ -23,6 +23,8 @@ VIEWER = os.path.join(ROOT, 'src', 'Sitewise', 'WebAssets', 'viewer.html')
 # CARBONTOOLS_DATA chooses the dataset here the same way the plugin does,
 # so the demo set can be exercised without touching the real one.
 DATA = os.environ.get('CARBONTOOLS_DATA') or os.path.join(ROOT, 'data')
+CATALOGUE = os.environ.get('CATALOGUE') or os.path.join(
+    ROOT, 'data', 'v3', 'catalogue.json')
 PORT = 51999
 
 
@@ -96,6 +98,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send('text/html; charset=utf-8', io.open(VIEWER, encoding='utf-8').read())
         elif p == '/data.json':
             self.send('application/json', json.dumps(MODEL))
+        elif p == '/data/catalogue.js':
+            # the figures are not here; the service holds those. The catalogue
+            # has its own path because CARBONTOOLS_DATA selects between the v2
+            # sets, which this is not one of.
+            self.send('application/javascript',
+                      'const CAT=' + io.open(CATALOGUE, encoding='utf-8').read() + ';'
+                      '\nwindow.SITEWISE_CALC=' +
+                      repr(os.environ.get('SITEWISE_CALC', 'http://localhost:8787')) + ';')
         elif p == '/data/cc.js':
             self.send('application/javascript', 'const CC=' + self.read('cc_dataset.json') + ';')
         elif p == '/data/materials.js':
